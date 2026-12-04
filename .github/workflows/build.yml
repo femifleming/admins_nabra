@@ -1,0 +1,125 @@
+name: build
+
+# Builds Nabruh on macOS, Windows and Linux. A tag v1.0.0 publishes the release "Nabruh 1.0.0".
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CMAKE_ARGS: -DCMAKE_BUILD_TYPE=Release -DNABRA_COPY_PLUGINS=OFF -DNABRA_BUILD_TESTS=ON
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS,   os: macos-latest }
+          - { name: Windows, os: windows-2022 }
+          - { name: Linux,   os: ubuntu-22.04 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="$(sed -n 's/^project(Nabruh VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)-dev"; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "OUT=build/Nabruh_artefacts/Release" >> "$GITHUB_ENV"
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfreetype6-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libxi-dev \
+            libglu1-mesa-dev mesa-common-dev xvfb
+
+      - name: Configure (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = macOS ] && ! command -v ninja >/dev/null; then brew install ninja; fi
+          cmake -B build -G Ninja $CMAKE_ARGS
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 ${{ env.CMAKE_ARGS }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test (render every recipe offline)
+        shell: bash
+        run: |
+          mkdir -p test-out
+          T=build/NabruhTest_artefacts/Release/NabruhTest
+          [ -f "$T.exe" ] && T="$T.exe"
+          "$T" test-out
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist/stage
+          cp -R "$OUT/Standalone/Nabruh.app" "$OUT/VST3/Nabruh.vst3" "$OUT/AU/Nabruh.component" dist/stage/
+          for b in dist/stage/*; do codesign --force --deep --sign - "$b"; done
+          lipo -info dist/stage/Nabruh.app/Contents/MacOS/Nabruh
+          cp README.md LICENSE dist/stage/
+          (cd dist/stage && zip -qry "../Nabruh-macOS.zip" .)
+          ls -la dist
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/stage | Out-Null
+          Copy-Item "$env:OUT/Standalone/Nabruh.exe" dist/stage/
+          Copy-Item -Recurse "$env:OUT/VST3/Nabruh.vst3" dist/stage/
+          Copy-Item README.md, LICENSE dist/stage/
+          Compress-Archive -Path dist/stage/* -DestinationPath "dist/Nabruh-Windows.zip"
+          Get-ChildItem dist
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          P="dist/Nabruh-Linux-x86_64"
+          mkdir -p "$P"
+          install -m 755 "$OUT/Standalone/Nabruh" "$P/Nabruh"
+          cp -R "$OUT/VST3/Nabruh.vst3" "$OUT/LV2/Nabruh.lv2" "$P/"
+          cp README.md LICENSE "$P/"
+          tar -C dist -czf "dist/Nabruh-Linux.tar.gz" "Nabruh-Linux-x86_64"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nabruh-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Nabruh-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums
+        run: cd dist && sha256sum * | tee SHA256SUMS.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Nabruh ${GITHUB_REF_NAME#v}" \
+            --notes "Downloads for macOS (universal), Windows and Linux (x86_64). See the README." \
+          || gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
