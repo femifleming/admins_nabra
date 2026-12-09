@@ -40,10 +40,6 @@ Source/Help.cpp     the help book
 Resources/          board photos and diagrams extracted from the thesis PDF
 ```
 
-## Nabra and Nabruh
-
-[nabra](https://github.com/femifleming/nabra) is the main version of this instrument and has since gained its own
-zoom, a manual and installers. Nabruh is the earlier zoomable twin, kept as it was.
 
 ## Credits and licence
 
