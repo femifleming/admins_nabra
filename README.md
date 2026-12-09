@@ -1,4 +1,4 @@
-# Nabruh
+# admins_nabra
 
 Nabra, up close: the identical instrument (same engine, modules, recipes, help) with a zoom/pan view sized for laptops.
 Pan: scroll / swipe / drag bare canvas / arrow keys. Zoom: pinch, cmd-scroll, -/+ buttons or keys. FIT (0) shows everything. Minimap in the top bar.
